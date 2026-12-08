@@ -1,0 +1,677 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CELL_LAB // 高效能 3D 細胞實驗室</title>
+  <style>
+    :root {
+      --bg: #05080d;
+      --panel: rgba(8, 14, 22, .82);
+      --line: #16324a;
+      --big: #00e5ff;
+      --small: #ff3df2;
+      --ok: #39ff88;
+      --text: #b8d4e6;
+      --dim: #5d7a91
+    }
+
+    * {
+      box-sizing: border-box
+    }
+
+    html,
+    body {
+      margin: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "JetBrains Mono", "Fira Code", "Cascadia Code", Consolas, "Courier New", monospace;
+      overflow: hidden
+    }
+
+    canvas {
+      display: block
+    }
+
+    #ui {
+      position: fixed;
+      left: 16px;
+      top: 16px;
+      width: 290px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-left: 3px solid var(--big);
+      padding: 14px;
+      backdrop-filter: blur(6px);
+      font-size: 13px
+    }
+
+    #ui h1 {
+      margin: 0 0 2px;
+      font-size: 15px;
+      color: var(--big);
+      letter-spacing: .5px
+    }
+
+    .sub {
+      color: var(--dim);
+      font-size: 11px;
+      margin-bottom: 10px
+    }
+
+    button {
+      display: block;
+      width: 100%;
+      margin: 6px 0;
+      padding: 9px 12px;
+      background: transparent;
+      font: inherit;
+      font-size: 13px;
+      text-align: left;
+      cursor: pointer;
+      border: 1px solid;
+      transition: background .15s, box-shadow .15s
+    }
+
+    button:focus-visible,
+    select:focus-visible {
+      outline: 2px solid #fff;
+      outline-offset: 2px
+    }
+
+    .b {
+      color: var(--big);
+      border-color: var(--big)
+    }
+
+    .b:hover {
+      background: rgba(0, 229, 255, .12);
+      box-shadow: 0 0 12px rgba(0, 229, 255, .45)
+    }
+
+    .s {
+      color: var(--small);
+      border-color: var(--small)
+    }
+
+    .s:hover {
+      background: rgba(255, 61, 242, .12);
+      box-shadow: 0 0 12px rgba(255, 61, 242, .45)
+    }
+
+    .d {
+      color: #ff5c5c;
+      border-color: #ff5c5c
+    }
+
+    .d:hover {
+      background: rgba(255, 92, 92, .12);
+      box-shadow: 0 0 12px rgba(255, 92, 92, .45)
+    }
+
+    input[type=color] {
+      width: 46px;
+      height: 38px;
+      margin: 6px 0;
+      padding: 2px;
+      background: #0a1420;
+      border: 1px solid var(--line);
+      cursor: pointer
+    }
+
+    .row {
+      display: flex;
+      gap: 6px
+    }
+
+    .row button {
+      text-align: center;
+      padding: 9px 4px
+    }
+
+    label {
+      display: block;
+      color: var(--dim);
+      font-size: 11px;
+      margin-top: 10px
+    }
+
+    select {
+      width: 100%;
+      margin-top: 4px;
+      padding: 7px;
+      background: #0a1420;
+      color: var(--text);
+      border: 1px solid var(--line);
+      font: inherit;
+      font-size: 12px
+    }
+
+    #stats {
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px dashed var(--line);
+      color: var(--dim);
+      font-size: 12px
+    }
+
+    #stats b {
+      color: var(--ok)
+    }
+
+    #log {
+      margin-top: 8px;
+      height: 90px;
+      overflow: hidden;
+      font-size: 11px;
+      line-height: 1.5;
+      color: var(--dim);
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end
+    }
+
+    #log .bb {
+      color: var(--big)
+    }
+
+    #log .ss {
+      color: var(--small)
+    }
+
+    #log .w {
+      color: #ffb020
+    }
+
+    #hint {
+      position: fixed;
+      right: 16px;
+      bottom: 14px;
+      font-size: 11px;
+      color: var(--dim);
+      text-align: right
+    }
+
+    @media (max-width:560px) {
+      #ui {
+        width: calc(100% - 32px)
+      }
+
+      #log {
+        height: 50px
+      }
+    }
+
+    /* 暫時禁止滑鼠點擊（外觀不變，功能仍在；刪除下面這條規則即可恢復）*/
+    #addBig,
+    #delBig,
+    #add1,
+    #add1k,
+    #add10k {
+      pointer-events: none
+    }
+
+    #tip {
+      position: fixed;
+      display: none;
+      pointer-events: none;
+      z-index: 10;
+      padding: 6px 10px;
+      white-space: pre;
+      background: rgba(5, 12, 20, .92);
+      border: 1px solid var(--big);
+      color: var(--text);
+      font-size: 12px;
+      line-height: 1.5;
+      box-shadow: 0 0 10px rgba(0, 229, 255, .35)
+    }
+
+    #tip b {
+      color: var(--big)
+    }
+
+    #tip i {
+      color: var(--ok);
+      font-style: normal
+    }
+  </style>
+</head>
+
+<body>
+  <div id="ui">
+    <h1>&gt; CELL_LAB.exe</h1>
+    <div class="sub">GPU instancing 版，可承載 10 萬級小細胞</div>
+    <button id="addBig" class="b">[+] 新增大細胞</button>
+    <button id="delBig" class="d">[-] 刪除大細胞（含其小細胞）</button>
+    <button id="add1" class="s">[+] 新增小細胞</button>
+    <div class="row">
+      <input type="color" id="colorPick" value="#39ff88" aria-label="選擇顏色">
+      <button id="paint" class="s" style="flex:1;text-align:left">[#] 指定大細胞的小細胞換色</button>
+    </div>
+    <div class="row">
+      <button id="add1k" class="s">+1,000</button>
+      <button id="add10k" class="s">+10,000</button>
+    </div>
+    <label for="parent">目標大細胞（新增小細胞／刪除共用）</label>
+    <select id="parent">
+      <option value="random">random（隨機大細胞）</option>
+    </select>
+    <div id="stats">big=<b id="nBig">0</b> small=<b id="nSmall">0</b> fps=<b id="fps">--</b> ws=<b id="wsState">--</b>
+    </div>
+    <div id="log"></div>
+  </div>
+  <div id="tip"></div>
+  <div id="hint">拖曳：旋轉　滾輪／雙指：縮放</div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script>
+    (() => {
+      const MAX = 120000;               // 小細胞上限
+      const rnd = (a, b) => a + Math.random() * (b - a);
+      const $ = id => document.getElementById(id);
+
+      // ---- 場景 ----
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x05080d);
+      scene.fog = new THREE.FogExp2(0x05080d, 0.004);
+      const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 600);
+      const renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+      renderer.setSize(innerWidth, innerHeight);
+      document.body.appendChild(renderer.domElement);
+
+      const grid = new THREE.GridHelper(160, 80, 0x0c4a66, 0x0b2233);
+      grid.position.y = -30; scene.add(grid);
+      const sp = [];
+      for (let i = 0; i < 700; i++) sp.push((Math.random() - .5) * 200, (Math.random() - .5) * 120, (Math.random() - .5) * 200);
+      const sg = new THREE.BufferGeometry();
+      sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
+      scene.add(new THREE.Points(sg, new THREE.PointsMaterial({ color: 0x2b6f93, size: .2, transparent: true, opacity: .7 })));
+
+      // ---- 原生軌道控制 ----
+      let theta = .6, phi = 1.15, dist = 34, distTarget = 34, autoSpin = true;
+      const IDLE_MS = 5000;                 // 閒置多久後恢復自轉（毫秒）
+      let lastInteract = 0, spin = .08;     // spin：目前自轉速度（會平滑加減速）
+      const drag = { on: false, x: 0, y: 0 }, pts = new Map(); let pinch = 0;
+      const cv = renderer.domElement;
+      cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, e); drag.on = true; drag.x = e.clientX; drag.y = e.clientY; autoSpin = false; lastInteract = performance.now(); });
+      cv.addEventListener('pointermove', e => {
+        if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, e); lastInteract = performance.now();
+        if (pts.size === 2) {
+          const [a, b] = [...pts.values()]; const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+          if (pinch) distTarget = Math.min(220, Math.max(6, distTarget - (d - pinch) * .1)); pinch = d; return;
+        }
+        if (!drag.on) return;
+        theta -= (e.clientX - drag.x) * .006; phi = Math.min(Math.PI - .1, Math.max(.1, phi - (e.clientY - drag.y) * .006));
+        drag.x = e.clientX; drag.y = e.clientY;
+      });
+      const up = e => { lastInteract = performance.now(); pts.delete(e.pointerId); pinch = 0; if (!pts.size) drag.on = false; };
+      cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+      cv.addEventListener('wheel', e => { e.preventDefault(); lastInteract = performance.now(); distTarget = Math.min(220, Math.max(6, distTarget + e.deltaY * .04)); }, { passive: false });
+
+      // ---- 大細胞（數量少，用一般 Mesh）----
+      const bigs = [];
+      let nextId = 1;
+      const owner = new Int32Array(MAX); // 每個小細胞所屬的大細胞 id
+      function makeBig(name) {
+        // 取樣 80 個候選點，選「離既有大細胞最遠」的；可用區域隨數量擴大
+        const shellR = b => 8 + Math.cbrt(b.count) * .6;           // 既有細胞的小細胞軌道範圍
+        const area = 26 + 14 * Math.sqrt(bigs.length);
+        let pos = null, best = -Infinity;
+        for (let i = 0; i < 80; i++) {
+          const cand = new THREE.Vector3(rnd(-area, area), rnd(-area * .35, area * .35), rnd(-area, area));
+          const gap = bigs.length ? Math.min(...bigs.map(b => b.base.distanceTo(cand) - shellR(b))) : 0;
+          if (gap > best) { best = gap; pos = cand; }
+        }
+        distTarget = Math.min(220, Math.max(distTarget, area * 1.7 + 12)); // 鏡頭自動拉遠
+        const g = new THREE.Group();
+        const shell = new THREE.Mesh(new THREE.IcosahedronGeometry(2.4, 1), new THREE.MeshBasicMaterial({ color: 0x00e5ff, wireframe: true, transparent: true, opacity: .75 }));
+        const mid = new THREE.Mesh(new THREE.IcosahedronGeometry(1.7, 0), new THREE.MeshBasicMaterial({ color: 0x0a3a4a, transparent: true, opacity: .55 }));
+        const core = new THREE.Mesh(new THREE.OctahedronGeometry(.7, 0), new THREE.MeshBasicMaterial({ color: 0xbffaff }));
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(3.1, .03, 6, 64), new THREE.MeshBasicMaterial({ color: 0x00e5ff, transparent: true, opacity: .5 }));
+        ring.rotation.x = Math.PI / 2.4;
+        g.add(shell, mid, core, ring); g.position.copy(pos); g.scale.setScalar(.01); scene.add(g);
+        const c = { id: nextId++, group: g, shell, core, ring, base: pos.clone(), phase: rnd(0, 6.28), count: 0, born: performance.now() };
+        c.name = name || `BIG_${String(c.id).padStart(2, '0')}`;
+        bigs.push(c); return c;
+      }
+
+      // ---- 小細胞：GPU instancing（位置、公轉、連線全在 shader 計算）----
+      const A = {
+        aCenter: new THREE.InstancedBufferAttribute(new Float32Array(MAX * 4), 4), // xyz=大細胞中心, w=浮動相位
+        aU: new THREE.InstancedBufferAttribute(new Float32Array(MAX * 4), 4), // xyz=軌道基底U, w=半徑
+        aV: new THREE.InstancedBufferAttribute(new Float32Array(MAX * 4), 4), // xyz=軌道基底V, w=角速度
+        aColor: new THREE.InstancedBufferAttribute(new Float32Array(MAX * 3), 3), // rgb 顏色
+        aMisc: new THREE.InstancedBufferAttribute(new Float32Array(MAX * 2), 2)  // x=初始角度, y=出生時間
+      };
+      const uniforms = { uTime: { value: 0 }, uSize: { value: .32 }, uAlpha: { value: .8 } };
+      const head = `
+    attribute vec4 aCenter; attribute vec4 aU; attribute vec4 aV; attribute vec2 aMisc; attribute vec3 aColor;
+    uniform float uTime; uniform float uSize; varying vec3 vColor;
+    vec3 orbit(out vec3 c){
+      float k = clamp((uTime - aMisc.y) / .6, 0., 1.); k = 1. - pow(1. - k, 3.);
+      float t = aMisc.x + aV.w * uTime;
+      c = aCenter.xyz + vec3(0., sin(uTime * .8 + aCenter.w) * .6, 0.);
+      return c + k * aU.w * (cos(t) * aU.xyz + sin(t) * aV.xyz);
+    }`;
+      const frag = `uniform float uAlpha; varying vec3 vColor; void main(){ gl_FragColor = vec4(vColor, uAlpha); }`;
+
+      // 小細胞本體（八面體）
+      const gS = new THREE.InstancedBufferGeometry();
+      gS.setAttribute('position', new THREE.OctahedronGeometry(1, 0).attributes.position);
+      // 連接線（2 頂點線段）
+      const gL = new THREE.InstancedBufferGeometry();
+      gL.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0]), 3));
+      for (const g of [gS, gL]) { for (const k in A) g.setAttribute(k, A[k]); g.instanceCount = 0; }
+
+      const matS = new THREE.ShaderMaterial({
+        uniforms, fragmentShader: frag,
+        vertexShader: head + `void main(){
+      vec3 c; vec3 p = orbit(c);
+      float a = uTime * 1.5 + aMisc.x; float s = sin(a), co = cos(a);
+      vec3 q = vec3(position.x * co - position.z * s, position.y, position.x * s + position.z * co);
+      float k = clamp((uTime - aMisc.y) / .6, 0., 1.);
+      vColor = aColor;
+      gl_Position = projectionMatrix * viewMatrix * vec4(p + q * uSize * k, 1.);
+    }`, uniforms: { uTime: uniforms.uTime, uSize: uniforms.uSize, uAlpha: { value: 1 } }
+      });
+      const matL = new THREE.ShaderMaterial({
+        uniforms, fragmentShader: frag, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+        vertexShader: head + `void main(){
+      vec3 c; vec3 p = orbit(c);
+      vColor = aColor;
+      gl_Position = projectionMatrix * viewMatrix * vec4(mix(c, p, position.x), 1.);
+    }` });
+      const meshS = new THREE.Mesh(gS, matS); meshS.frustumCulled = false; scene.add(meshS);
+      const lines = new THREE.LineSegments(gL, matL); lines.frustumCulled = false; scene.add(lines);
+
+      let total = 0;
+      const setAlpha = () => { uniforms.uAlpha.value = Math.max(.05, Math.min(.8, 1500 / Math.max(1, total))); };
+
+      function addSmalls(n, sel, target) {
+        if (!bigs.length) { log('ERR: 尚無大細胞，請先新增', 'w'); return; }
+        n = Math.min(n, MAX - total);
+        if (n <= 0) { log(`ERR: 已達上限 ${MAX.toLocaleString()}`, 'w'); return; }
+        const perBig = !target && sel === 'random' ? n / bigs.length : n;
+        const t0 = uniforms.uTime.value;
+        for (let i = 0; i < n; i++) {
+          const p = target || (sel === 'random' ? bigs[(Math.random() * bigs.length) | 0] : bigs.find(b => b.id === +sel));
+          if (!p) { log('ERR: 找不到目標大細胞', 'w'); return; }
+          p.count++;
+          // 數量越多，軌道殼層越大，避免擠成一團
+          const rMax = 6.5 + Math.cbrt(p.count + perBig) * .55;
+          const r = rnd(4.2, rMax);
+          const ax = new THREE.Vector3(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).normalize();
+          const u = new THREE.Vector3().crossVectors(ax, new THREE.Vector3(0, 1, .3)).normalize();
+          const v = new THREE.Vector3().crossVectors(ax, u).normalize();
+          const j = total + i, j4 = j * 4;
+          owner[j] = p.id;
+          A.aCenter.array.set([p.base.x, p.base.y, p.base.z, p.phase], j4);
+          A.aU.array.set([u.x, u.y, u.z, r], j4);
+          A.aV.array.set([v.x, v.y, v.z, rnd(.2, .6) / Math.sqrt(r / 4) * (Math.random() < .5 ? -1 : 1)], j4);
+          const ang = rnd(0, 6.28), f = (ang * .37) % 1;
+          A.aMisc.array.set([ang, t0], j * 2);
+          A.aColor.array.set([1 - .45 * f, .24 + .06 * f, .95 + .05 * f], j * 3); // 新增的小細胞一律用預設紫色漸層
+        }
+        total += n; gS.instanceCount = gL.instanceCount = total;
+        for (const k in A) A[k].needsUpdate = true;
+        setAlpha(); stats();
+        log(`spawn ${n.toLocaleString()} small → ${target ? target.name : sel === 'random' ? 'random' : (bigs.find(b => b.id === +sel) || {}).name}`, 'ss');
+      }
+
+      // ---- UI ----
+      const sel = $('parent'), logBox = $('log');
+      function log(msg, cls) {
+        const d = document.createElement('div');
+        d.innerHTML = `<span style="opacity:.5">${new Date().toLocaleTimeString('en-GB')}</span> <span class="${cls || ''}">${String(msg).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}</span>`;
+        logBox.appendChild(d); while (logBox.children.length > 6) logBox.removeChild(logBox.firstChild);
+      }
+      function stats() { $('nBig').textContent = bigs.length; $('nSmall').textContent = total.toLocaleString(); }
+      function spawnBig(name) {
+        const c = makeBig(name); const o = document.createElement('option');
+        o.value = c.id; o.textContent = c.name; sel.appendChild(o);
+        log(`spawn ${c.name}`, 'bb'); stats();
+        return c;
+      }
+      $('addBig').onclick = () => spawnBig();
+      // 壓縮 instance 緩衝區：移除 skip(r) 為 true 的小細胞，回傳移除數量
+      function compact(skip) {
+        let w = 0;
+        for (let r = 0; r < total; r++) {
+          if (skip(r)) continue;
+          if (w !== r) {
+            A.aCenter.array.copyWithin(w * 4, r * 4, r * 4 + 4);
+            A.aU.array.copyWithin(w * 4, r * 4, r * 4 + 4);
+            A.aV.array.copyWithin(w * 4, r * 4, r * 4 + 4);
+            A.aColor.array.copyWithin(w * 3, r * 3, r * 3 + 3);
+            A.aMisc.array.copyWithin(w * 2, r * 2, r * 2 + 2);
+            owner[w] = owner[r];
+          }
+          w++;
+        }
+        const removed = total - w;
+        total = w; gS.instanceCount = gL.instanceCount = total;
+        for (const k in A) A[k].needsUpdate = true;
+        return removed;
+      }
+
+      // 從指定大細胞扣掉 n 個小細胞（從最後新增的開始扣）
+      function removeSmalls(b, n) {
+        n = Math.min(n, b.count);
+        if (n <= 0) { log(`skip: ${b.name} 沒有小細胞可刪除`, 'w'); return; }
+        let cut = total, left = n;
+        for (let r = total - 1; r >= 0 && left > 0; r--) if (owner[r] === b.id) { cut = r; left--; }
+        const removed = compact(r => r >= cut && owner[r] === b.id);
+        b.count -= removed;
+        setAlpha(); stats();
+        log(`delete ${removed.toLocaleString()} small ← ${b.name}`, 'w');
+      }
+
+      function removeBig(id) {
+        const b = bigs.find(x => x.id === id); if (!b) return;
+        const removed = compact(r => owner[r] === id);
+        // 釋放大細胞資源
+        scene.remove(b.group);
+        b.group.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+        bigs.splice(bigs.indexOf(b), 1);
+        for (const o of sel.options) if (o.value === String(id)) { o.remove(); break; }
+        sel.value = 'random';
+        setAlpha(); stats();
+        log(`delete ${b.name} (-${removed.toLocaleString()} small)`, 'w');
+      }
+      // 兩段式確認（不使用 confirm()，因為嵌入式預覽環境會封鎖原生對話框）
+      const delBtn = $('delBig'), delLabel = delBtn.textContent;
+      let pendingId = null, pendingTimer = 0;
+      const resetPending = () => { pendingId = null; clearTimeout(pendingTimer); delBtn.textContent = delLabel; };
+      sel.addEventListener('change', resetPending);
+      delBtn.onclick = () => {
+        if (!bigs.length) { log('ERR: 沒有可刪除的大細胞', 'w'); return; }
+        const b = sel.value === 'random' ? bigs[(Math.random() * bigs.length) | 0] : bigs.find(x => x.id === +sel.value);
+        if (!b) { log('ERR: 找不到目標大細胞', 'w'); return; }
+        if (b.count >= 1000 && !(sel.value !== 'random' && pendingId === b.id)) {
+          pendingId = b.id; clearTimeout(pendingTimer); pendingTimer = setTimeout(resetPending, 4000);
+          delBtn.textContent = `再按一次確認刪除（${b.count.toLocaleString()} 個小細胞）`;
+          log(`confirm: ${b.name} 有 ${b.count.toLocaleString()} 個小細胞，請再按一次`, 'w');
+          if (sel.value === 'random') { sel.value = String(b.id); }
+          return;
+        }
+        resetPending();
+        removeBig(b.id);
+      };
+      $('paint').onclick = () => {
+        if (sel.value === 'random') { log('ERR: 請先在下拉選單指定一顆大細胞', 'w'); return; }
+        const b = bigs.find(x => x.id === +sel.value);
+        if (!b) { log('ERR: 找不到目標大細胞', 'w'); return; }
+        const hex = $('colorPick').value, c = new THREE.Color(hex);
+        const rgb = [c.r, c.g, c.b];          // 只改變「目前已存在」的小細胞，之後新增的不受影響
+        let n = 0;
+        for (let r = 0; r < total; r++) if (owner[r] === b.id) { A.aColor.array.set(rgb, r * 3); n++; }
+        A.aColor.needsUpdate = true;
+        log(`paint ${b.name} → ${hex} (${n.toLocaleString()} small)`, 'ss');
+      };
+      $('add1').onclick = () => addSmalls(1, sel.value);
+      $('add1k').onclick = () => addSmalls(1000, sel.value);
+      $('add10k').onclick = () => addSmalls(10000, sel.value);
+
+      // ---- 滑鼠靠近大細胞時顯示小細胞數量 ----
+      const tip = $('tip'), tv = new THREE.Vector3();
+      let mouse = null, tipKey = '';
+      cv.addEventListener('pointermove', e => { mouse = { x: e.clientX, y: e.clientY }; });
+      cv.addEventListener('pointerleave', () => { mouse = null; });
+      cv.addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') mouse = null; }); // 觸控沒有 hover
+      function updateTip() {
+        let best = null, bestD = Infinity;
+        if (mouse && !drag.on) {
+          camera.updateMatrixWorld();
+          const halfH = innerHeight / 2, tanF = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+          for (const b of bigs) {
+            tv.copy(b.group.position).project(camera);
+            if (tv.z > 1) continue;                                  // 在鏡頭後方
+            const d = Math.hypot((tv.x * .5 + .5) * innerWidth - mouse.x, (-tv.y * .5 + .5) * innerHeight - mouse.y);
+            const cd = camera.position.distanceTo(b.group.position);
+            const R = Math.max(36, 3.1 / (cd * tanF) * halfH * 1.4);  // 「附近」範圍：隨大細胞螢幕大小變化，至少 36px
+            if (d < R && d < bestD) { bestD = d; best = b; }
+          }
+        }
+        if (!best) { if (tipKey) { tip.style.display = 'none'; tipKey = ''; } return; }
+        const key = best.name + '|' + best.count;
+        if (key !== tipKey) {
+          tipKey = key; tip.textContent = '';
+          const t1 = document.createElement('b'); t1.textContent = best.name;
+          const t2 = document.createElement('i'); t2.textContent = best.count.toLocaleString();
+          tip.append(t1, document.createTextNode('\nsmall cells: '), t2);
+        }
+        tip.style.display = 'block';
+        const w = tip.offsetWidth, h = tip.offsetHeight;
+        tip.style.left = Math.min(mouse.x + 16, innerWidth - w - 8) + 'px';
+        tip.style.top = Math.min(mouse.y + 16, innerHeight - h - 8) + 'px';
+      }
+
+      // ---- 動畫 ----
+      const clock = new THREE.Clock(); let fr = 0, ft = 0;
+      const ease = x => 1 - Math.pow(1 - x, 3);
+      function loop() {
+        requestAnimationFrame(loop);
+        const dt = clock.getDelta(), t = clock.elapsedTime, now = performance.now();
+        uniforms.uTime.value = t;
+        dist += (distTarget - dist) * Math.min(1, dt * 4);
+        if (!autoSpin && !drag.on && !pts.size && now - lastInteract > IDLE_MS) autoSpin = true; // 閒置後恢復自轉
+        spin += ((autoSpin ? .08 : 0) - spin) * Math.min(1, dt * 2);                                // 平滑加減速
+        theta += dt * spin;
+        camera.position.set(dist * Math.sin(phi) * Math.sin(theta), dist * Math.cos(phi), dist * Math.sin(phi) * Math.cos(theta));
+        camera.lookAt(0, 0, 0);
+        for (const b of bigs) {
+          b.group.scale.setScalar(Math.max(.01, ease(Math.min(1, (now - b.born) / 700))));
+          b.group.position.set(b.base.x, b.base.y + Math.sin(t * .8 + b.phase) * .6, b.base.z); // 與 shader 同公式
+          b.shell.rotation.y += dt * .25; b.shell.rotation.x += dt * .1; b.ring.rotation.z += dt * .4;
+          b.core.rotation.y -= dt * 1.2; b.core.scale.setScalar(1 + Math.sin(t * 3 + b.phase) * .15);
+        }
+        updateTip();
+        renderer.render(scene, camera);
+        fr++; ft += dt; if (ft >= .5) { $('fps').textContent = Math.round(fr / ft); fr = 0; ft = 0; }
+      }
+      addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+
+      log('system ready. build 2026-12-02 (dup-createBCell=recreate)');
+      loop();
+
+      // ================= WebSocket =================
+      const WS_URL = 'ws://localhost:8080/echo';   // http://localhost:8080/echo 對應的 WebSocket 位址
+      const wsEl = $('wsState');
+      const RECREATE_AFTER_DELETE = true;          // true：刪除舊的之後再建立一顆同名的新大細胞
+      const PING_MS = 30000;                       // 心跳間隔（毫秒）
+      const PING_MSG = JSON.stringify({ type: 'ping' }); // 心跳訊息內容，依 server 規格調整
+      let pingTimer = 0;
+      const stopPing = () => { clearInterval(pingTimer); pingTimer = 0; };
+      const startPing = () => {
+        stopPing();
+        pingTimer = setInterval(() => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(PING_MSG); }, PING_MS);
+      };
+      let ws, ready = false, initEid = '';
+      const queue = [];                            // initialCells 完成前收到的事件
+      const findBig = name => bigs.find(b => b.name === name);
+      const eidOf = m => String((m.eventId ?? (m.payload && m.payload.eventId)) || '').toLowerCase();
+
+      function applyEvent(m) {
+        const pl = m.payload || {};
+        if (m.type === 'v1.createBCell') {
+          if (!pl.name) { log('WARN: createBCell 缺少 name', 'w'); return; }
+          const old = findBig(pl.name);
+          if (old) {                                 // 同名大細胞已存在：連同它的小細胞一起刪除
+            removeBig(old.id);
+            if (RECREATE_AFTER_DELETE) spawnBig(pl.name);
+            return;
+          }
+          spawnBig(pl.name);
+        } else if (m.type === 'v1.deleteBCell') {
+          const b = findBig(pl.name);
+          if (!b) { log(`WARN: 找不到大細胞 ${pl.name}，無法刪除`, 'w'); return; }
+          removeBig(b.id);                           // 連同它的小細胞一起刪除
+        } else if (m.type === 'v1.createSCell') {
+          const b = findBig(pl.name), n = Math.trunc(+pl.num);
+          if (!b) { log(`WARN: 找不到大細胞 ${pl.name}`, 'w'); return; }
+          if (!Number.isFinite(n) || n === 0) { log(`WARN: createSCell num 不合法 (${pl.num})`, 'w'); return; }
+          if (n > 0) addSmalls(n, null, b);
+          else removeSmalls(b, -n);                  // 負數：讓該大細胞的小細胞消失 |num| 個
+        }
+      }
+
+      function initialCells(pl) {
+        for (const item of pl.cells) {             // 格式 "名稱:小細胞數量"
+          const i = String(item).lastIndexOf(':');
+          const name = i > 0 ? String(item).slice(0, i) : String(item);
+          const num = i > 0 ? Math.floor(+String(item).slice(i + 1)) : 0;
+          const b = findBig(name) || spawnBig(name);
+          if (num > 0) addSmalls(num, null, b);
+        }
+        ready = true; initEid = String(pl.eventId || '').toLowerCase();
+        // 消化 initialCells 完成前暫存的事件；UUIDv7 可依字串排序，eventId <= 快照的事件已包含在初始資料內，直接略過
+        const pending = queue.splice(0);
+        let applied = 0, skipped = 0;
+        for (const m of pending) {
+          const e = eidOf(m);
+          if (e && initEid && e <= initEid) { skipped++; continue; }
+          applyEvent(m); applied++;
+        }
+        log(`initialCells done. queued: ${applied} applied, ${skipped} skipped`, 'bb');
+      }
+
+      // 解析訊息：先走標準 JSON；失敗時容錯處理「key 沒加雙引號」（例如 {"type":"x", eventId: "..."}）
+      function parseMsg(raw) {
+        try { return JSON.parse(raw); } catch { }
+        try { return JSON.parse(raw.replace(/([{,]\s*)([A-Za-z_$][\w$]*)\s*:/g, '$1"$2":')); } catch { }
+        return null;
+      }
+
+      function connect() {
+        wsEl.textContent = 'connecting';
+        ws = new WebSocket(WS_URL);
+        ws.binaryType = 'arraybuffer';             // 二進位 frame 以同步方式收到，維持訊息順序
+        ws.onopen = () => {
+          wsEl.textContent = 'open'; log(`ws connected ${WS_URL}`, 'bb');
+          ws.send(JSON.stringify({ type: 'v1.initialCells' }));
+          startPing();
+        };
+        ws.onmessage = ev => {
+          const raw = typeof ev.data === 'string' ? ev.data : new TextDecoder().decode(ev.data);
+          const m = parseMsg(raw);
+          if (!m) { log(`WARN: 無法解析訊息 ${raw.slice(0, 100)}`, 'w'); return; }
+          if (typeof m.type !== 'string') return;
+          if (m.type === 'v1.initialCells') {
+            if (ready || !m.payload || !Array.isArray(m.payload.cells)) return; // 忽略 echo 回來的請求 / 重複回應
+            initialCells(m.payload);
+          } else if (m.type === 'v1.createBCell' || m.type === 'v1.deleteBCell' || m.type === 'v1.createSCell') {
+            if (!ready) queue.push(m); else applyEvent(m);
+          } // 其他類型（ping / pong 回應或 echo 回音）一律忽略
+        };
+        ws.onerror = () => { stopPing(); wsEl.textContent = 'error'; log('ws error', 'w'); };
+        ws.onclose = () => { stopPing(); wsEl.textContent = 'closed'; log('ws closed', 'w'); };
+      }
+      connect();
+    })();
+  </script>
+</body>
+
+</html>
