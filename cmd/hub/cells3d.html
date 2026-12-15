@@ -589,10 +589,16 @@
         stopPing();
         pingTimer = setInterval(() => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(PING_MSG); }, PING_MS);
       };
-      let ws, ready = false, initEid = '';
+      let ws, ready = false, lastConsumeSequence = '';
       const queue = [];                            // initialCells 完成前收到的事件
       const findBig = name => bigs.find(b => b.name === name);
-      const eidOf = m => String((m.eventId ?? (m.payload && m.payload.eventId)) || '').toLowerCase();
+      function applyNewEvent(m) {
+        const sequence = String(m.consumeSequence || '').toLowerCase();
+        if (sequence && sequence <= lastConsumeSequence) return false;
+        applyEvent(m);
+        if (sequence) lastConsumeSequence = sequence;
+        return true;
+      }
 
       function applyEvent(m) {
         const pl = m.payload || {};
@@ -626,14 +632,14 @@
           const b = findBig(name) || spawnBig(name);
           if (num > 0) addSmalls(num, null, b);
         }
-        ready = true; initEid = String(pl.eventId || '').toLowerCase();
-        // 消化 initialCells 完成前暫存的事件；UUIDv7 可依字串排序，eventId <= 快照的事件已包含在初始資料內，直接略過
+        ready = true;
+        lastConsumeSequence = String(pl.consumeSequence || '').toLowerCase();
+        // 快照已包含消費序號小於或等於快照序號的事件。
         const pending = queue.splice(0);
         let applied = 0, skipped = 0;
         for (const m of pending) {
-          const e = eidOf(m);
-          if (e && initEid && e <= initEid) { skipped++; continue; }
-          applyEvent(m); applied++;
+          if (applyNewEvent(m)) applied++;
+          else skipped++;
         }
         log(`initialCells done. queued: ${applied} applied, ${skipped} skipped`, 'bb');
       }
@@ -663,7 +669,7 @@
             if (ready || !m.payload || !Array.isArray(m.payload.cells)) return; // 忽略 echo 回來的請求 / 重複回應
             initialCells(m.payload);
           } else if (m.type === 'v1.createBCell' || m.type === 'v1.deleteBCell' || m.type === 'v1.createSCell') {
-            if (!ready) queue.push(m); else applyEvent(m);
+            if (!ready) queue.push(m); else applyNewEvent(m);
           } // 其他類型（ping / pong 回應或 echo 回音）一律忽略
         };
         ws.onerror = () => { stopPing(); wsEl.textContent = 'error'; log('ws error', 'w'); };

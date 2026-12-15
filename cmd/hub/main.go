@@ -35,17 +35,24 @@ type WebsocketResp struct {
 }
 
 type InitialCellsMsg struct {
-	Cells   []string `json:"cells"`
-	EventId string   `json:"eventId"`
+	Cells           []string `json:"cells"`
+	EventId         string   `json:"eventId"`
+	ConsumeSequence string   `json:"consumeSequence"`
+}
+
+type ConsumedEvent struct {
+	internal.QueueEvent
+	ConsumeSequence string `json:"consumeSequence"`
 }
 
 type Config struct {
-	KafkaBrokerURL     string
-	KafkaConsumerGroup string
-	KafkaTopic         string
-	RedisAddr          string
-	RedisCellsHashKey  string
-	RedisEventIdKey    string
+	KafkaBrokerURL          string
+	KafkaConsumerGroup      string
+	KafkaTopic              string
+	RedisAddr               string
+	RedisCellsHashKey       string
+	RedisEventIdKey         string
+	RedisConsumeSequenceKey string
 }
 
 type Application struct {
@@ -158,11 +165,12 @@ func (a *Application) RunWs() {
 	engine.Shutdown(ctx)
 }
 
-// 模擬你的業務處理函式
-func (a *Application) processMessage(m kafka.Message) (bool, error) {
+var errInvalidEvent = errors.New("invalid Kafka event")
+
+func (a *Application) processMessage(m kafka.Message) ([]byte, error) {
 	var e internal.QueueEvent
 	if err := json.Unmarshal(m.Value, &e); err != nil {
-		return false, err
+		return nil, fmt.Errorf("%w: %v", errInvalidEvent, err)
 	}
 
 	var script *redis.Script
@@ -175,29 +183,40 @@ func (a *Application) processMessage(m kafka.Message) (bool, error) {
 		script = internal.DelSingleCellCountAndEventScript
 	default:
 		log.Printf("Unknown event type (Offset: %v): %s", m.Offset, e.Type)
-		return false, nil
+		return nil, nil
 	}
 
 	eventID, err := uuid.Parse(e.EventId)
 	if err != nil || eventID.Version() != 7 {
-		return false, fmt.Errorf("invalid UUIDv7 event ID: %q", e.EventId)
+		return nil, fmt.Errorf("%w: invalid UUIDv7 event ID %q", errInvalidEvent, e.EventId)
 	}
 
 	var payload internal.CellPayload
 	if err := json.Unmarshal(e.Payload, &payload); err != nil {
-		return false, err
+		return nil, fmt.Errorf("%w: %v", errInvalidEvent, err)
 	}
 
-	keys := []string{a.config.RedisCellsHashKey, a.config.RedisEventIdKey}
-	args := []any{eventID.String(), payload.Name}
-	switch e.Type {
-	case internal.V1CreateBCell:
-		args = append(args, 0)
-	case internal.V1CreateSCell:
-		args = append(args, payload.Num)
+	sequence, err := uuid.NewV7()
+	if err != nil {
+		return nil, err
 	}
-	applied, err := script.Run(a.parent, a.rdb, keys, args...).Int()
-	return applied == 1, err
+	consumed := ConsumedEvent{QueueEvent: e, ConsumeSequence: sequence.String()}
+	broadcast, err := json.Marshal(consumed)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", errInvalidEvent, err)
+	}
+
+	keys := []string{
+		a.config.RedisCellsHashKey,
+		a.config.RedisEventIdKey,
+		a.config.RedisConsumeSequenceKey,
+	}
+	if err := script.Run(a.parent, a.rdb, keys,
+		eventID.String(), consumed.ConsumeSequence, payload.Name, payload.Num,
+	).Err(); err != nil {
+		return nil, err
+	}
+	return broadcast, nil
 }
 
 func (a *Application) RunConsumer() {
@@ -232,10 +251,21 @@ func (a *Application) RunConsumer() {
 		log.Printf("message at topic/partition/offset %v/%v/%v: %s = %s\n",
 			m.Topic, m.Partition, m.Offset, string(m.Key), string(m.Value))
 
-		// 模擬業務邏輯處理，如果失敗就不應該 Commit
-		applied, err := a.processMessage(m)
-		if err != nil {
+		var broadcast []byte
+		for {
+			broadcast, err = a.processMessage(m)
+			if err == nil {
+				break
+			}
 			log.Printf("處理訊息失敗 (Offset: %v): %v\n", m.Offset, err)
+			if errors.Is(err, errInvalidEvent) {
+				break
+			}
+			select {
+			case <-a.parent.Done():
+				return
+			case <-time.After(time.Second):
+			}
 		}
 
 		// 3. 業務邏輯確認成功後，才手動呼叫 CommitMessages 提交 Offset
@@ -243,8 +273,8 @@ func (a *Application) RunConsumer() {
 		if err := r.CommitMessages(context.Background(), m); err != nil {
 			log.Printf("Commit 失敗 (Offset: %v): %v\n", m.Offset, err)
 		}
-		if applied {
-			a.BroadcastMsg(m.Value)
+		if broadcast != nil {
+			a.BroadcastMsg(broadcast)
 		}
 	}
 
@@ -269,19 +299,19 @@ func (a *Application) ProcessV1InitialCells() json.RawMessage {
 	var getCellsAndEventScript = redis.NewScript(`
 	local cells = redis.call('HGETALL', KEYS[1])
 	local eventId = redis.call('GET', KEYS[2])
-	return {cells, eventId}
+	local sequence = redis.call('GET', KEYS[3])
+	return {cells, eventId, sequence}
 `)
-	keys := []string{a.config.RedisCellsHashKey, a.config.RedisEventIdKey}
+	keys := []string{a.config.RedisCellsHashKey, a.config.RedisEventIdKey, a.config.RedisConsumeSequenceKey}
 	res, err := getCellsAndEventScript.Run(context.Background(), a.rdb, keys).Result()
 	if err != nil {
 		log.Fatalf("執行 Lua 腳本失敗: %v", err)
 	}
 	initialCellsMsg := InitialCellsMsg{
-		Cells:   []string{},
-		EventId: "",
+		Cells: []string{},
 	}
 	results, ok := res.([]interface{})
-	if !ok || len(results) != 2 {
+	if !ok || len(results) != 3 {
 		log.Fatalf("非預期的回傳格式: %T", res)
 	}
 
@@ -297,10 +327,11 @@ func (a *Application) ProcessV1InitialCells() json.RawMessage {
 		initialCellsMsg.Cells = append(initialCellsMsg.Cells, fmt.Sprintf("%s:%s", k, v))
 	}
 
-	var eventID string
 	if results[1] != nil {
-		eventID = fmt.Sprint(results[1])
-		initialCellsMsg.EventId = eventID
+		initialCellsMsg.EventId = fmt.Sprint(results[1])
+	}
+	if results[2] != nil {
+		initialCellsMsg.ConsumeSequence = fmt.Sprint(results[2])
 	}
 	jsonData, err := json.Marshal(initialCellsMsg)
 	if err != nil {
@@ -317,13 +348,18 @@ func (a *Application) Stop() {
 
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	consumeSequenceKey := os.Getenv("REDIS_CONSUME_SEQUENCE_KEY")
+	if consumeSequenceKey == "" {
+		consumeSequenceKey = "consume-sequence"
+	}
 	app := NewApplication(ctx, Config{
-		KafkaBrokerURL:     os.Getenv("KAFKA_BROKER_URL"),
-		KafkaConsumerGroup: os.Getenv("KAFKA_CONSUMER_GROUP"),
-		KafkaTopic:         os.Getenv("KAFKA_TOPIC"),
-		RedisCellsHashKey:  os.Getenv("REDIS_CELLS_HASH_KEY"),
-		RedisEventIdKey:    os.Getenv("REDIS_EVENT_ID_KEY"),
-		RedisAddr:          os.Getenv("REDIS_ADDR"),
+		KafkaBrokerURL:          os.Getenv("KAFKA_BROKER_URL"),
+		KafkaConsumerGroup:      os.Getenv("KAFKA_CONSUMER_GROUP"),
+		KafkaTopic:              os.Getenv("KAFKA_TOPIC"),
+		RedisCellsHashKey:       os.Getenv("REDIS_CELLS_HASH_KEY"),
+		RedisEventIdKey:         os.Getenv("REDIS_EVENT_ID_KEY"),
+		RedisConsumeSequenceKey: consumeSequenceKey,
+		RedisAddr:               os.Getenv("REDIS_ADDR"),
 	})
 	if app.config.KafkaBrokerURL == "" ||
 		app.config.KafkaConsumerGroup == "" ||

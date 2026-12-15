@@ -54,6 +54,7 @@ docker run --rm --network big_net_1m -e SERVER_HOST=nginx:80 -e CONN=10 cellclie
 | Hub | `REDIS_ADDR` | Redis 位址，容器內使用 `redis:6379` |
 | Hub | `REDIS_CELLS_HASH_KEY` | 儲存各伺服器連線數的 Redis Hash，Makefile 使用 `cells:count` |
 | Hub | `REDIS_EVENT_ID_KEY` | 儲存最近處理的事件 ID，Makefile 使用 `cell:eventId` |
+| Hub | `REDIS_CONSUME_SEQUENCE_KEY` | 選填，預設為 `consume-sequence`。儲存 Hub 依消費順序產生的 UUIDv7，供 Redis 更新與 WebSocket 快照比較。 |
 | Client | `SERVER_HOST` | 必填，可傳入 `nginx:80` 或完整 WebSocket URL |
 | Client | `WS_PATH` | 若 `SERVER_HOST` 未指定路徑或路徑為 `/`，使用此值，預設為 `/echo` |
 | Client | `CONN` | 目標連線數，必須為正整數，預設為 `1` |
